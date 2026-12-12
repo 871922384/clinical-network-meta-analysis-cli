@@ -1,0 +1,10 @@
+build/
+dist/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+.pytest_cache/
+.ruff_cache/
+tests/r_reference_nma.json.tmp

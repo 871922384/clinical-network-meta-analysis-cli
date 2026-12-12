@@ -1,0 +1,29 @@
+# synthetic_demo_only: 100% fabricated teaching data, no real patients
+# Binary arm-level network: 12 studies, 5 treatments, 14 pairwise comparisons.
+# Study S12 is a three-arm trial (Placebo, Drug_A, Drug_C).
+study,treat,events,n
+S01,Placebo,40,200
+S01,Drug_A,30,210
+S02,Placebo,55,180
+S02,Drug_A,20,190
+S03,Placebo,62,220
+S03,Drug_B,41,215
+S04,Placebo,35,150
+S04,Drug_B,30,160
+S05,Placebo,48,240
+S05,Drug_C,30,230
+S06,Placebo,25,120
+S06,Drug_D,14,125
+S07,Drug_A,33,170
+S07,Drug_B,24,165
+S08,Drug_A,45,200
+S08,Drug_B,45,195
+S09,Drug_A,28,160
+S09,Drug_C,19,155
+S10,Drug_B,27,180
+S10,Drug_C,18,175
+S11,Drug_B,26,140
+S11,Drug_D,12,145
+S12,Placebo,50,210
+S12,Drug_A,36,205
+S12,Drug_C,33,200

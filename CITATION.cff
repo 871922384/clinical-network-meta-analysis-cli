@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If you use this software, cite the metadata below."
+title: "clinical-network-meta-analysis-cli: zero-dependency frequentist graph-theoretical network meta-analysis"
+type: software
+authors:
+  - name: "Rex"
+version: 1.0.0
+date-released: "2026-12-12"
+license: MIT
+repository-code: "https://github.com/871922384/clinical-network-meta-analysis-cli"
+url: "https://github.com/871922384/clinical-network-meta-analysis-cli"
+abstract: >-
+  Zero-dependency Python library and nma-calc CLI implementing the frequentist
+  graph-theoretical network meta-analysis of Rücker (2012): exact multi-arm
+  trial down-weighting with a Moore-Penrose pseudoinverse, common- and
+  random-effects all-pairs estimation on the graph Laplacian, league tables,
+  P-score ranking, Q decomposition into within- and between-design components,
+  back-calculation node-splitting, and byte-deterministic SVG network geometry
+  and forest plots. Core estimates, tau-squared, Q and P-scores are cross-checked
+  against R 4.6.1 netmeta 3.9.0 and an independent base-R implementation.
+keywords:
+  - network meta-analysis
+  - indirect treatment comparison
+  - multi-arm trial
+  - graph theory
+  - P-score
+  - league table
+  - node splitting
+  - inconsistency
+  - biostatistics
+  - systematic review
+  - reproducibility
