@@ -96,9 +96,9 @@ jobs:
       - name: Show R version
         run: Rscript -e 'cat(R.version.string, "\n")'
 
-      - name: Install netmeta (optional)
+      - name: Install netmeta (optional binary)
         continue-on-error: true
-        run: Rscript -e 'install.packages("netmeta", repos = "https://cloud.r-project.org")'
+        run: Rscript -e 'install.packages("netmeta")'
 
       - name: Install the Python package
         run: |
