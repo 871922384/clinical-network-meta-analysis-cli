@@ -1,0 +1,13 @@
+# synthetic_demo_only: 100% fabricated teaching data, no real patients
+# Continuous outcome (lower is better). Eight studies, four treatments,
+# one three-arm study (C08). Mean difference or Hedges' g can be fitted.
+studlab,treat1,treat2,mean1,sd1,n1,mean2,sd2,n2
+C01,Placebo,Drug_A,50.0,10.0,60,46.0,10.0,62
+C02,Placebo,Drug_A,52.0,9.0,55,47.0,10.0,58
+C03,Placebo,Drug_B,49.0,11.0,70,45.0,10.0,72
+C04,Placebo,Drug_B,51.0,8.0,65,48.0,9.0,60
+C05,Drug_A,Drug_B,44.0,9.0,50,43.0,10.0,52
+C06,Drug_A,Drug_C,46.0,10.0,48,40.0,9.0,50
+C07,Drug_B,Drug_C,47.0,9.0,55,42.0,10.0,53
+C08,Placebo,Drug_A,50.0,10.0,80,45.0,9.0,82
+C08,Placebo,Drug_C,50.0,10.0,80,41.0,10.0,78

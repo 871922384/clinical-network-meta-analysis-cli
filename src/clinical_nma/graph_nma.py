@@ -8,20 +8,33 @@ The implementation follows the electrical-network formulation:
   never counted as k(k-1)/2 independent trials,
 * the network is fitted by weighted least squares on the graph Laplacian,
 * heterogeneity is estimated with the generalised DerSimonian-Laird
-  estimator, including the multi-arm correlation correction,
+  (method-of-moments) estimator, including the multi-arm correction,
 * P-scores and back-calculation node-splitting follow Rücker & Schwarzer
   (2015) and the netmeta SIDE method.
+
+The numerical core is a clean-room implementation; it is cross-checked
+against R ``netmeta`` 3.9.0 by ``tests/r_verify.R``.
 """
 
 from __future__ import annotations
 
 import csv
+import json
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Any, Sequence
 
 from . import linalg
+from .effects import (
+    MEASURES,
+    NMAEffectError,
+    binary_pair,
+    hedges_g_multiarm,
+    continuous_pair,
+    resolve_measure,
+)
 from .stats_math import chi2_sf, norm_cdf, norm_ppf, quantize
 
 __all__ = [
@@ -31,14 +44,20 @@ __all__ = [
     "Network",
     "FitResult",
     "NodeSplitRow",
+    "QPart",
     "load_network",
     "load_network_rows",
+    "load_json_rows",
     "fit_network",
     "node_split",
     "bucher_indirect",
+    "adjust_multiarm",
+    "connectivity_report",
+    "validate_connectivity",
+    "fit_payload",
+    "league_payload",
+    "estimate_payload",
 ]
-
-_LOGIT_EPS = 0.5
 
 
 class NMAError(ValueError):
@@ -62,6 +81,7 @@ class StudyBlock:
     arms: tuple[str, ...]
     contrasts: list[Contrast]  # canonical order: arms[i] vs arms[j], i < j
     variances: list[float] = field(default_factory=list)
+    arm_n: dict[str, float] | None = None  # exact per-arm sample sizes when known
 
     @property
     def k(self) -> int:
@@ -85,7 +105,7 @@ class Network:
     treatments: list[str]
     blocks: list[StudyBlock]
     reference: str
-    measure: str  # "OR" for arm-level binary data, "generic" otherwise
+    measure: str
     n_by_treatment: dict[str, float]
     edge_studies: dict[tuple[str, str], list[str]]
     multi_arm_studies: list[str]
@@ -108,6 +128,10 @@ class Network:
         for block in self.blocks:
             out.setdefault(block.design, []).append(block)
         return out
+
+    @property
+    def measure_info(self):
+        return MEASURES[self.measure]
 
     def index(self, treatment: str) -> int:
         return self.treatments.index(treatment)
@@ -175,7 +199,7 @@ class Network:
         for block in blocks:
             for i in range(block.k):
                 for j in range(i + 1, block.k):
-                    key = (block.arms[i], block.arms[j]) if block.arms[i] <= block.arms[j] else (block.arms[j], block.arms[i])
+                    key = self.pair_key(block.arms[i], block.arms[j])
                     edges.setdefault(key, []).append(block.study)
             if block.multi_arm:
                 multi.append(block.study)
@@ -188,11 +212,8 @@ class Network:
             edge_studies=edges,
             multi_arm_studies=multi,
         )
-        if len(treatments) > 1 and len(net.components()) > 1:
-            raise NMAError(
-                "Reduced network is disconnected: "
-                + " | ".join(", ".join(c) for c in net.components())
-            )
+        if len(treatments) > 1:
+            validate_connectivity(net)
         return net
 
 
@@ -246,13 +267,17 @@ class FitResult:
     direct: dict[tuple[str, str], tuple[float, float, int]]
     weights: list[float]
 
+    @property
+    def tau_method(self) -> str:
+        return "generalised DerSimonian-Laird (method of moments)"
+
     def se_diff(self, a: str, b: str) -> float:
         i, j = self.treatments.index(a), self.treatments.index(b)
         value = self.cov[i][i] + self.cov[j][j] - 2.0 * self.cov[i][j]
         return math.sqrt(max(value, 0.0))
 
     def estimate(self, a: str, b: str) -> tuple[float, float, float, float]:
-        """Point estimate and 95% CI for a - b on the analysis (log) scale."""
+        """Point estimate and 95% CI for a - b on the analysis scale."""
         effect = self.theta[a] - self.theta[b]
         se = self.se_diff(a, b)
         z = norm_ppf(0.975)
@@ -262,42 +287,52 @@ class FitResult:
         rows = sorted(self.pscores.items(), key=lambda kv: (-kv[1], kv[0]))
         return [(i + 1, name, value) for i, (name, value) in enumerate(rows)]
 
+    def q_parts(self) -> list[QPart]:
+        return [
+            QPart("Total", self.Q, self.df, self.p_Q, self.I2),
+            QPart("Within designs", self.Q_within, self.df_within, self.p_within, self.I2_within),
+            QPart("Between designs", self.Q_between, self.df_between, self.p_between, self.I2_between),
+        ]
+
 
 # ---------------------------------------------------------------------------
 # Parsing
 # ---------------------------------------------------------------------------
+def _norm_key(raw: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", raw.strip().lower()).strip("_")
+
+
+_ALIASES: dict[str, str] = {}
+for canonical, names in {
+    "study": ("study", "studlab", "study_id", "stud_id", "trial", "trial_id"),
+    "treat1": ("treat1", "treatment1", "t1", "arm1", "intervention1", "comp1"),
+    "treat2": ("treat2", "treatment2", "t2", "arm2", "intervention2", "comp2", "comparator"),
+    "treat": ("treat", "treatment", "arm", "intervention"),
+    "effect": ("te", "effect", "yi", "log_effect", "logor", "logrr", "estimate"),
+    "se": ("sete", "se", "stderr", "std_err", "se_te", "standard_error"),
+    "events": ("events", "event", "responders", "responder", "r"),
+    "n": ("n", "total", "patients", "sample_size"),
+    "event1": ("event1", "events1", "e1", "r1", "responders1"),
+    "n1": ("n1", "total1", "n_1", "patients1"),
+    "event2": ("event2", "events2", "e2", "r2", "responders2"),
+    "n2": ("n2", "total2", "n_2", "patients2"),
+    "mean1": ("mean1", "m1"),
+    "sd1": ("sd1", "s1"),
+    "mean2": ("mean2", "m2"),
+    "sd2": ("sd2", "s2"),
+    "mean": ("mean", "m"),
+    "sd": ("sd", "s"),
+}.items():
+    for name in names:
+        _ALIASES[name] = canonical
+
+
 def _normalise_columns(header: Sequence[str]) -> dict[str, str]:
-    aliases = {
-        "study": "study",
-        "studlab": "study",
-        "study_id": "study",
-        "trial": "study",
-        "treat1": "treat1",
-        "treatment1": "treat1",
-        "treat2": "treat2",
-        "treatment2": "treat2",
-        "treat": "treat",
-        "treatment": "treat",
-        "effect": "effect",
-        "te": "effect",
-        "yi": "effect",
-        "log_effect": "effect",
-        "se": "se",
-        "sete": "se",
-        "std_err": "se",
-        "events": "events",
-        "event": "events",
-        "responders": "events",
-        "n": "n",
-        "total": "n",
-        "n1": "n1",
-        "n2": "n2",
-    }
-    out = {}
+    out: dict[str, str] = {}
     for raw in header:
-        key = raw.strip().lower().replace("-", "_").replace(" ", "_")
-        if key in aliases:
-            out[aliases[key]] = raw
+        canonical = _ALIASES.get(_norm_key(raw))
+        if canonical is not None and canonical not in out:
+            out[canonical] = raw
     return out
 
 
@@ -305,14 +340,41 @@ def _read_csv_rows(path: str | Path) -> list[dict[str, str]]:
     p = Path(path)
     if not p.exists():
         raise NMAError(f"input file not found: {p}")
-    lines = [ln for ln in p.read_text(encoding="utf-8-sig").splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    lines = [
+        ln
+        for ln in p.read_text(encoding="utf-8-sig").splitlines()
+        if ln.strip() and not ln.lstrip().startswith("#")
+    ]
     if not lines:
         raise NMAError("input file is empty")
-    reader = csv.DictReader(lines)
-    return [dict(row) for row in reader]
+    return [dict(row) for row in csv.DictReader(lines)]
 
 
-def _to_float(text: str, field_name: str, study: str) -> float:
+def load_json_rows(path: str | Path) -> list[dict[str, Any]]:
+    p = Path(path)
+    if not p.exists():
+        raise NMAError(f"input file not found: {p}")
+    try:
+        payload = json.loads(p.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        raise NMAError(f"invalid JSON in {p}: {exc}") from exc
+    if isinstance(payload, dict):
+        for key in ("studies", "rows", "data", "records"):
+            if key in payload:
+                payload = payload[key]
+                break
+        else:
+            raise NMAError("JSON object must contain a 'studies', 'rows', 'data' or 'records' array")
+    if not isinstance(payload, list) or not payload:
+        raise NMAError("JSON input must be a non-empty array of records")
+    if not all(isinstance(row, dict) for row in payload):
+        raise NMAError("every JSON record must be an object")
+    return payload
+
+
+def _to_float(text: Any, field_name: str, study: str) -> float:
+    if text is None or (isinstance(text, str) and not text.strip()):
+        raise NMAError(f"study {study!r}: {field_name} is missing")
     try:
         value = float(str(text).strip())
     except (TypeError, ValueError) as exc:
@@ -322,32 +384,70 @@ def _to_float(text: str, field_name: str, study: str) -> float:
     return value
 
 
-def load_network(path: str | Path, reference: str | None = None) -> Network:
-    rows = _read_csv_rows(path)
-    return load_network_rows(rows, reference=reference)
+def load_network(
+    path: str | Path,
+    reference: str | None = None,
+    measure: str | None = None,
+) -> Network:
+    p = Path(path)
+    rows = load_json_rows(p) if p.suffix.lower() == ".json" else _read_csv_rows(p)
+    return load_network_rows(rows, reference=reference, measure=measure)
 
 
-def load_network_rows(rows: Sequence[dict[str, str]], reference: str | None = None) -> Network:
-    if not rows:
-        raise NMAError("no data rows")
-    cols = _normalise_columns(list(rows[0].keys()))
-    contrast_cols = {"study", "treat1", "treat2", "effect", "se"}
-    arm_cols = {"study", "treat", "events", "n"}
-    if contrast_cols <= set(cols):
-        return _build_contrast_network(rows, cols, reference)
-    if arm_cols <= set(cols):
-        return _build_arm_network(rows, cols, reference)
+def _detect_layout(cols: dict[str, str]) -> str:
+    keys = set(cols)
+    if {"study", "treat1", "treat2", "effect", "se"} <= keys:
+        return "contrast"
+    if {"study", "treat1", "treat2", "event1", "n1", "event2", "n2"} <= keys:
+        return "wide_binary"
+    if {"study", "treat1", "treat2", "mean1", "sd1", "n1", "mean2", "sd2", "n2"} <= keys:
+        return "wide_continuous"
+    if {"study", "treat", "events", "n"} <= keys:
+        return "long_binary"
+    if {"study", "treat", "mean", "sd", "n"} <= keys:
+        return "long_continuous"
     raise NMAError(
-        "unrecognised CSV layout; expected either "
-        "study,treat1,treat2,effect,se or study,treat,events,n"
+        "unrecognised input layout; expected one of: "
+        "studlab,treat1,treat2,TE,seTE | studlab,treat1,treat2,event1,n1,event2,n2 | "
+        "studlab,treat1,treat2,mean1,sd1,n1,mean2,sd2,n2 | "
+        "studlab,treat,event,n | studlab,treat,mean,sd,n"
     )
 
 
-def _group_rows(rows: Sequence[dict[str, str]], cols: dict[str, str]) -> list[tuple[str, list[dict[str, str]]]]:
-    groups: dict[str, list[dict[str, str]]] = {}
+def load_network_rows(
+    rows: Sequence[dict[str, Any]],
+    reference: str | None = None,
+    measure: str | None = None,
+) -> Network:
+    if not rows:
+        raise NMAError("no data rows")
+    cols = _normalise_columns(list(rows[0].keys()))
+    layout = _detect_layout(cols)
+    family = {
+        "contrast": "generic",
+        "wide_binary": "binary",
+        "long_binary": "binary",
+        "wide_continuous": "continuous",
+        "long_continuous": "continuous",
+    }[layout]
+    try:
+        code = resolve_measure(measure, family)
+    except NMAEffectError as exc:
+        raise NMAError(str(exc)) from exc
+    if layout == "contrast":
+        return _build_contrast_network(rows, cols, reference, code)
+    if layout in {"wide_binary", "wide_continuous"}:
+        return _build_wide_network(rows, cols, reference, code, layout)
+    return _build_long_network(rows, cols, reference, code, layout)
+
+
+def _group_rows(
+    rows: Sequence[dict[str, Any]], cols: dict[str, str]
+) -> list[tuple[str, list[dict[str, Any]]]]:
+    groups: dict[str, list[dict[str, Any]]] = {}
     order: list[str] = []
     for row in rows:
-        study = str(row[cols["study"]]).strip()
+        study = str(row.get(cols["study"], "")).strip()
         if not study:
             raise NMAError("empty study label")
         if study not in groups:
@@ -361,20 +461,24 @@ def _canonical_pairs(arms: Sequence[str]) -> list[tuple[int, int]]:
     return [(i, j) for i in range(len(arms)) for j in range(i + 1, len(arms))]
 
 
-def _build_contrast_network(rows, cols, reference):
+def _build_contrast_network(rows, cols, reference, measure) -> Network:
     blocks: list[StudyBlock] = []
     for study, group in _group_rows(rows, cols):
-        arms = sorted({str(r[cols["treat1"]]).strip() for r in group} | {str(r[cols["treat2"]]).strip() for r in group})
+        arms = sorted(
+            {str(r[cols["treat1"]]).strip() for r in group}
+            | {str(r[cols["treat2"]]).strip() for r in group}
+        )
         if any(not a for a in arms):
             raise NMAError(f"study {study!r}: empty treatment label")
         k = len(arms)
+        if k < 2:
+            raise NMAError(f"study {study!r}: at least two treatments are required")
         pairs = _canonical_pairs(arms)
-        if k == 1:
-            raise NMAError(f"study {study!r}: only one treatment")
         if len(group) != len(pairs):
             raise NMAError(
-                f"study {study!r}: a multi-arm study must list every pairwise comparison "
-                f"({len(pairs)} rows for {k} arms), found {len(group)}"
+                f"study {study!r}: a multi-arm study in contrast format must list every "
+                f"pairwise comparison ({len(pairs)} rows for {k} arms), found {len(group)}; "
+                "use the wide arm-level layout to supply only the basic comparisons"
             )
         by_pair: dict[tuple[str, str], Contrast] = {}
         for r in group:
@@ -382,16 +486,24 @@ def _build_contrast_network(rows, cols, reference):
             t2 = str(r[cols["treat2"]]).strip()
             if t1 == t2:
                 raise NMAError(f"study {study!r}: comparison {t1} vs {t2} has identical arms")
-            effect = _to_float(r[cols["effect"]], "effect", study)
-            se = _to_float(r[cols["se"]], "se", study)
+            effect = _to_float(r[cols["effect"]], "TE", study)
+            se = _to_float(r[cols["se"]], "seTE", study)
             if se <= 0.0:
                 raise NMAError(f"study {study!r}: standard error must be positive")
             key = (t1, t2) if t1 <= t2 else (t2, t1)
             if key in by_pair:
                 raise NMAError(f"study {study!r}: duplicate comparison {t1} vs {t2}")
             sign = 1.0 if (t1, t2) == key else -1.0
-            raw_n1 = _to_float(r[cols["n1"]], "n1", study) if "n1" in cols and r.get(cols["n1"], "") != "" else None
-            raw_n2 = _to_float(r[cols["n2"]], "n2", study) if "n2" in cols and r.get(cols["n2"], "") != "" else None
+            raw_n1 = (
+                _to_float(r[cols["n1"]], "n1", study)
+                if "n1" in cols and r.get(cols["n1"]) not in (None, "")
+                else None
+            )
+            raw_n2 = (
+                _to_float(r[cols["n2"]], "n2", study)
+                if "n2" in cols and r.get(cols["n2"]) not in (None, "")
+                else None
+            )
             n1, n2 = (raw_n1, raw_n2) if sign > 0 else (raw_n2, raw_n1)
             by_pair[key] = Contrast(study, key[0], key[1], sign * effect, se, n1, n2)
         missing = [f"{arms[i]}-{arms[j]}" for i, j in pairs if (arms[i], arms[j]) not in by_pair]
@@ -399,62 +511,132 @@ def _build_contrast_network(rows, cols, reference):
             raise NMAError(f"study {study!r}: missing pairwise comparisons: {', '.join(missing)}")
         contrasts = [by_pair[(arms[i], arms[j])] for i, j in pairs]
         blocks.append(
-            StudyBlock(study=study, arms=tuple(arms), contrasts=contrasts, variances=[c.se ** 2 for c in contrasts])
+            StudyBlock(
+                study=study,
+                arms=tuple(arms),
+                contrasts=contrasts,
+                variances=[c.se ** 2 for c in contrasts],
+            )
         )
-    return _assemble_network(blocks, reference, measure="generic")
+    return _assemble_network(blocks, reference, measure)
 
 
-def _build_arm_network(rows, cols, reference):
+def _set_arm(arms: dict[str, tuple], name: str, values: tuple, study: str) -> None:
+    if name in arms and arms[name] != values:
+        raise NMAError(f"study {study!r}: inconsistent data for arm {name!r}")
+    arms[name] = values
+
+
+def _build_wide_network(rows, cols, reference, measure, layout) -> Network:
+    binary = layout == "wide_binary"
     blocks: list[StudyBlock] = []
     for study, group in _group_rows(rows, cols):
-        arm_rows: dict[str, tuple[float, float]] = {}
+        arms: dict[str, tuple] = {}
+        seen_pairs: set[tuple[str, str]] = set()
         for r in group:
-            arm = str(r[cols["treat"]]).strip()
-            if not arm:
+            t1 = str(r[cols["treat1"]]).strip()
+            t2 = str(r[cols["treat2"]]).strip()
+            if not t1 or not t2:
                 raise NMAError(f"study {study!r}: empty treatment label")
-            if arm in arm_rows:
-                raise NMAError(f"study {study!r}: duplicate arm {arm!r}")
-            events = _to_float(r[cols["events"]], "events", study)
-            n = _to_float(r[cols["n"]], "n", study)
-            if n <= 0.0 or events < 0.0 or events > n:
-                raise NMAError(f"study {study!r}, arm {arm!r}: require 0 <= events <= n and n > 0")
-            arm_rows[arm] = (events, n)
-        if len(arm_rows) < 2:
-            raise NMAError(f"study {study!r}: at least two arms are required")
-        arms = sorted(arm_rows)
-        zero = any(ev == 0.0 or ev == n for ev, n in arm_rows.values())
-        logits: dict[str, float] = {}
-        variances: dict[str, float] = {}
-        for arm in arms:
-            events, n = arm_rows[arm]
-            if zero:
-                a = events + _LOGIT_EPS
-                total = n + 2.0 * _LOGIT_EPS
+            if t1 == t2:
+                raise NMAError(f"study {study!r}: comparison {t1} vs {t2} has identical arms")
+            key = (t1, t2) if t1 <= t2 else (t2, t1)
+            if key in seen_pairs:
+                raise NMAError(f"study {study!r}: duplicate comparison {t1} vs {t2}")
+            seen_pairs.add(key)
+            if binary:
+                e1 = _to_float(r[cols["event1"]], "event1", study)
+                n1 = _to_float(r[cols["n1"]], "n1", study)
+                e2 = _to_float(r[cols["event2"]], "event2", study)
+                n2 = _to_float(r[cols["n2"]], "n2", study)
+                _set_arm(arms, t1, (e1, n1), study)
+                _set_arm(arms, t2, (e2, n2), study)
             else:
-                a = events
-                total = n
-            b = total - a
-            if a <= 0.0 or b <= 0.0:
-                raise NMAError(f"study {study!r}, arm {arm!r}: undefined log odds")
-            logits[arm] = math.log(a / b)
-            variances[arm] = 1.0 / a + 1.0 / b
-        pairs = _canonical_pairs(arms)
-        contrasts = [
-            Contrast(
-                study,
-                arms[i],
-                arms[j],
-                logits[arms[i]] - logits[arms[j]],
-                math.sqrt(variances[arms[i]] + variances[arms[j]]),
-                arm_rows[arms[i]][1],
-                arm_rows[arms[j]][1],
-            )
-            for i, j in pairs
-        ]
-        blocks.append(
-            StudyBlock(study=study, arms=tuple(arms), contrasts=contrasts, variances=[c.se ** 2 for c in contrasts])
+                m1 = _to_float(r[cols["mean1"]], "mean1", study)
+                s1 = _to_float(r[cols["sd1"]], "sd1", study)
+                n1 = _to_float(r[cols["n1"]], "n1", study)
+                m2 = _to_float(r[cols["mean2"]], "mean2", study)
+                s2 = _to_float(r[cols["sd2"]], "sd2", study)
+                n2 = _to_float(r[cols["n2"]], "n2", study)
+                _set_arm(arms, t1, (m1, s1, n1), study)
+                _set_arm(arms, t2, (m2, s2, n2), study)
+        blocks.append(_arm_block(study, arms, measure, binary))
+    return _assemble_network(blocks, reference, measure)
+
+
+def _build_long_network(rows, cols, reference, measure, layout) -> Network:
+    binary = layout == "long_binary"
+    blocks: list[StudyBlock] = []
+    for study, group in _group_rows(rows, cols):
+        arms: dict[str, tuple] = {}
+        for r in group:
+            name = str(r[cols["treat"]]).strip()
+            if not name:
+                raise NMAError(f"study {study!r}: empty treatment label")
+            if binary:
+                values = (
+                    _to_float(r[cols["events"]], "events", study),
+                    _to_float(r[cols["n"]], "n", study),
+                )
+            else:
+                values = (
+                    _to_float(r[cols["mean"]], "mean", study),
+                    _to_float(r[cols["sd"]], "sd", study),
+                    _to_float(r[cols["n"]], "n", study),
+                )
+            if name in arms:
+                raise NMAError(f"study {study!r}: duplicate arm {name!r}")
+            arms[name] = values
+        blocks.append(_arm_block(study, arms, measure, binary))
+    return _assemble_network(blocks, reference, measure)
+
+
+def _arm_block(study: str, arms: dict[str, tuple], measure: str, binary: bool) -> StudyBlock:
+    if len(arms) < 2:
+        raise NMAError(f"study {study!r}: at least two arms are required")
+    names = sorted(arms)
+    contrasts: list[Contrast] = []
+    multi_smd = not binary and measure == "SMD" and len(names) > 2
+    pooled_sd = 0.0
+    smd_df = 0.0
+    if multi_smd:
+        n_total = sum(arms[name][2] for name in names)
+        smd_df = n_total - len(names)
+        if smd_df <= 2.0:
+            raise NMAError(f"study {study!r}: multi-arm SMD requires more than two residual degrees of freedom")
+        pooled_sd = math.sqrt(
+            sum((arms[name][2] - 1.0) * arms[name][1] ** 2 for name in names) / smd_df
         )
-    return _assemble_network(blocks, reference, measure="OR")
+        if pooled_sd <= 0.0:
+            raise NMAError(f"study {study!r}: multi-arm SMD requires positive arm standard deviations")
+    try:
+        for i, j in _canonical_pairs(names):
+            a, b = names[i], names[j]
+            if binary:
+                e1, n1 = arms[a]
+                e2, n2 = arms[b]
+                effect, se = binary_pair(e1, n1, e2, n2, measure, arm1=a, arm2=b)
+                contrasts.append(Contrast(study, a, b, effect, se, n1, n2))
+            else:
+                m1, s1, n1 = arms[a]
+                m2, s2, n2 = arms[b]
+                if multi_smd:
+                    effect, se = hedges_g_multiarm(m1, m2, n1, n2, pooled_sd, smd_df)
+                else:
+                    effect, se = continuous_pair(m1, s1, n1, m2, s2, n2, measure, arm1=a, arm2=b)
+                contrasts.append(Contrast(study, a, b, effect, se, n1, n2))
+    except NMAEffectError as exc:
+        raise NMAError(f"study {study!r}: {exc}") from exc
+    n_by_treatment = {
+        name: (arms[name][1] if binary else arms[name][2]) for name in names
+    }
+    return StudyBlock(
+        study=study,
+        arms=tuple(names),
+        contrasts=contrasts,
+        variances=[c.se ** 2 for c in contrasts],
+        arm_n=n_by_treatment,
+    )
 
 
 def _assemble_network(blocks: list[StudyBlock], reference: str | None, measure: str) -> Network:
@@ -468,16 +650,26 @@ def _assemble_network(blocks: list[StudyBlock], reference: str | None, measure: 
     ordered = [reference] + [t for t in treatments if t != reference]
     n_by_treatment = {t: 0.0 for t in ordered}
     for block in blocks:
-        for contrast in block.contrasts:
-            if contrast.n1 is not None:
-                n_by_treatment[contrast.treat1] += contrast.n1
-            if contrast.n2 is not None:
-                n_by_treatment[contrast.treat2] += contrast.n2
+        if block.arm_n is not None:
+            for name, total in block.arm_n.items():
+                n_by_treatment[name] += total
+        else:
+            per_arm: dict[str, float] = {}
+            for contrast in block.contrasts:
+                if contrast.n1 is not None:
+                    per_arm[contrast.treat1] = max(per_arm.get(contrast.treat1, 0.0), contrast.n1)
+                if contrast.n2 is not None:
+                    per_arm[contrast.treat2] = max(per_arm.get(contrast.treat2, 0.0), contrast.n2)
+            for name, total in per_arm.items():
+                n_by_treatment[name] += total
     edges: dict[tuple[str, str], list[str]] = {}
     multi: list[str] = []
     for block in blocks:
         for contrast in block.contrasts:
-            key = (contrast.treat1, contrast.treat2) if contrast.treat1 <= contrast.treat2 else (contrast.treat2, contrast.treat1)
+            key = (contrast.treat1, contrast.treat2) if contrast.treat1 <= contrast.treat2 else (
+                contrast.treat2,
+                contrast.treat1,
+            )
             edges.setdefault(key, []).append(block.study)
         if block.multi_arm:
             multi.append(block.study)
@@ -490,6 +682,22 @@ def _assemble_network(blocks: list[StudyBlock], reference: str | None, measure: 
         edge_studies=edges,
         multi_arm_studies=multi,
     )
+    validate_connectivity(net)
+    return net
+
+
+def connectivity_report(net: Network) -> dict[str, Any]:
+    """Return a structured connectivity check for the evidence network."""
+    comps = net.components()
+    return {
+        "connected": len(comps) == 1,
+        "n_components": len(comps),
+        "components": comps,
+        "isolated": [c[0] for c in comps if len(c) == 1],
+    }
+
+
+def validate_connectivity(net: Network) -> None:
     comps = net.components()
     if len(comps) > 1:
         detail = " | ".join("{" + ", ".join(c) + "}" for c in comps)
@@ -497,7 +705,6 @@ def _assemble_network(blocks: list[StudyBlock], reference: str | None, measure: 
             "evidence network is disconnected; every treatment must be connected "
             f"through direct comparisons. Components: {detail}"
         )
-    return net
 
 
 # ---------------------------------------------------------------------------
@@ -705,7 +912,9 @@ def fit_network(
     p_between = chi2_sf(q_between, df_between) if df_between > 0 else float("nan")
     i2_within = max(0.0, (q_within - df_within) / q_within) if q_within > 0.0 and df_within > 0 else 0.0
     i2_between = max(0.0, (q_between - df_between) / q_between) if q_between > 0.0 and df_between > 0 else 0.0
-    theta = {name: fit.theta[i] for i, name in enumerate(net.treatments)}
+    theta_raw = {name: fit.theta[i] for i, name in enumerate(net.treatments)}
+    shift = theta_raw[net.reference]
+    theta = {name: value - shift for name, value in theta_raw.items()}
     pscores = _p_scores(net, fit.theta, fit.cov, small_values)
     adjusted = {block.study: v_used[i] for i, block in enumerate(net.blocks)}
     return FitResult(
@@ -760,9 +969,7 @@ def bucher_indirect(ab: tuple[float, float], ac: tuple[float, float], bc: tuple[
     return effect, se
 
 
-def _direct_evidence(
-    net: Network, a: str, b: str, tau2: float = 0.0
-) -> tuple[float, float, int]:
+def _direct_evidence(net: Network, a: str, b: str, tau2: float = 0.0) -> tuple[float, float, int]:
     """Inverse-variance pool of the direct contrasts for one edge."""
     weighted_sum = 0.0
     total_weight = 0.0
@@ -847,23 +1054,20 @@ def node_split(net: Network, model: str = "re", reference: str | None = None) ->
 # Serialisation helpers
 # ---------------------------------------------------------------------------
 def estimate_payload(fit: FitResult, a: str, b: str) -> dict:
+    from .effects import back_transform
+
     effect, se, low, high = fit.estimate(a, b)
     payload = {
         "treat1": a,
         "treat2": b,
-        "log_effect": quantize(effect),
+        "analysis_effect": quantize(effect),
         "se": quantize(se),
-        "log_ci_low": quantize(low),
-        "log_ci_high": quantize(high),
+        "analysis_ci_low": quantize(low),
+        "analysis_ci_high": quantize(high),
+        "effect": quantize(back_transform(fit.network.measure, effect)),
+        "ci_low": quantize(back_transform(fit.network.measure, low)),
+        "ci_high": quantize(back_transform(fit.network.measure, high)),
     }
-    if fit.network.measure == "OR":
-        payload["effect"] = quantize(math.exp(effect))
-        payload["ci_low"] = quantize(math.exp(low))
-        payload["ci_high"] = quantize(math.exp(high))
-    else:
-        payload["effect"] = quantize(effect)
-        payload["ci_low"] = quantize(low)
-        payload["ci_high"] = quantize(high)
     return payload
 
 
@@ -879,14 +1083,16 @@ def fit_payload(fit: FitResult) -> dict:
                 de, dse, dk = direct
                 if net.pair_key(a, b)[0] != a:
                     de = -de
-                payload["direct_log_effect"] = quantize(de)
+                payload["direct_analysis_effect"] = quantize(de)
                 payload["direct_se"] = quantize(dse)
                 payload["direct_studies"] = dk
             pairs.append(payload)
     return {
-        "schema": "nma-calc/v1",
+        "schema": "clinical-nma/v1",
         "synthetic_demo_only": True,
         "measure": net.measure,
+        "measure_label": net.measure_info.label,
+        "log_scale": net.measure_info.log_scale,
         "model": fit.model,
         "small_values": fit.small_values,
         "reference": net.reference,
@@ -897,8 +1103,10 @@ def fit_payload(fit: FitResult) -> dict:
             "edges": len(net.edge_studies),
             "multi_arm_studies": net.multi_arm_studies,
             "designs": [" + ".join(d) for d in sorted(net.designs)],
+            "connectivity": connectivity_report(net),
         },
         "tau2": quantize(fit.tau2),
+        "tau_method": fit.tau_method,
         "heterogeneity": {
             "Q_total": quantize(fit.Q),
             "df_total": fit.df,
@@ -920,6 +1128,8 @@ def fit_payload(fit: FitResult) -> dict:
 
 
 def league_payload(fit: FitResult, show_direct: bool = False) -> dict:
+    from .effects import back_transform
+
     net = fit.network
     matrix = []
     for i, a in enumerate(fit.treatments):
@@ -940,27 +1150,24 @@ def league_payload(fit: FitResult, show_direct: bool = False) -> dict:
                         "kind": "direct",
                         "treat1": a,
                         "treat2": b,
-                        "log_effect": quantize(de),
+                        "analysis_effect": quantize(de),
                         "se": quantize(dse),
-                        "log_ci_low": quantize(de - z * dse),
-                        "log_ci_high": quantize(de + z * dse),
+                        "analysis_ci_low": quantize(de - z * dse),
+                        "analysis_ci_high": quantize(de + z * dse),
                         "studies": dk,
+                        "effect": quantize(back_transform(net.measure, de)),
+                        "ci_low": quantize(back_transform(net.measure, de - z * dse)),
+                        "ci_high": quantize(back_transform(net.measure, de + z * dse)),
                     }
-                    if net.measure == "OR":
-                        item["effect"] = quantize(math.exp(de))
-                        item["ci_low"] = quantize(math.exp(de - z * dse))
-                        item["ci_high"] = quantize(math.exp(de + z * dse))
-                    else:
-                        item["effect"] = quantize(de)
-                        item["ci_low"] = quantize(de - z * dse)
-                        item["ci_high"] = quantize(de + z * dse)
                     row.append(item)
                 else:
                     row.append({"kind": "empty"})
         matrix.append(row)
     return {
-        "schema": "nma-calc/league/v1",
+        "schema": "clinical-nma/league/v1",
         "measure": net.measure,
+        "measure_label": net.measure_info.label,
+        "log_scale": net.measure_info.log_scale,
         "reference": net.reference,
         "treatments": list(fit.treatments),
         "matrix": matrix,

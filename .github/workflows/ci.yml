@@ -54,13 +54,26 @@ jobs:
           python -m venv /tmp/wheel-venv
           /tmp/wheel-venv/bin/python -m pip install --upgrade pip
           /tmp/wheel-venv/bin/python -m pip install dist/*.whl
-          /tmp/wheel-venv/bin/nma-calc --version
+          /tmp/wheel-venv/bin/clinical-nma --version
 
-      - name: Smoke-test all three subcommands
+      - name: Smoke-test every subcommand
         run: |
-          /tmp/wheel-venv/bin/nma-calc fit data/network_nma_synthetic.csv --format md | head -n 8
-          /tmp/wheel-venv/bin/nma-calc league data/network_nma_synthetic.csv --format csv | head -n 4
-          /tmp/wheel-venv/bin/nma-calc nodesplit data/network_nma_synthetic.csv --model fe --format json | head -n 8
+          /tmp/wheel-venv/bin/clinical-nma fit data/network_nma_synthetic.csv --format md | head -n 8
+          /tmp/wheel-venv/bin/clinical-nma fit data/continuous_wide_synthetic.csv --measure SMD --format json | head -n 6
+          /tmp/wheel-venv/bin/clinical-nma league data/network_nma_synthetic.csv --exp --format csv | head -n 4
+          /tmp/wheel-venv/bin/clinical-nma nodesplit data/network_nma_synthetic.csv --model fe --format json | head -n 8
+          /tmp/wheel-venv/bin/clinical-nma methods data/network_nma_synthetic.csv | head -c 200
+          /tmp/wheel-venv/bin/clinical-nma diagnostics data/network_nma_synthetic.csv --format json | head -n 6
+
+      - name: Render all three SVG figures
+        run: |
+          /tmp/wheel-venv/bin/clinical-nma fit data/network_nma_synthetic.csv --format json \
+            --network-svg /tmp/network.svg \
+            --forest-svg /tmp/forest.svg \
+            --rankogram-svg /tmp/rankogram.svg
+          test -s /tmp/network.svg
+          test -s /tmp/forest.svg
+          test -s /tmp/rankogram.svg
 
       - uses: actions/upload-artifact@v4
         with:
@@ -78,17 +91,22 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: "4.6.1"
+          use-public-rspm: true
 
       - name: Show R version
         run: Rscript -e 'cat(R.version.string, "\n")'
+
+      - name: Install netmeta (optional)
+        continue-on-error: true
+        run: Rscript -e 'install.packages("netmeta", repos = "https://cloud.r-project.org")'
 
       - name: Install the Python package
         run: |
           python -m pip install --upgrade pip
           python -m pip install .
 
-      - name: Run the base-R reference implementation
-        run: Rscript examples/r_nma_cross_check.R
+      - name: Run the independent R verification
+        run: Rscript tests/r_verify.R data/network_nma_synthetic.csv tests/r_reference_nma.json
 
       - name: Compare Python against R
         run: python -m unittest discover -s tests -v -k RCrossCheck

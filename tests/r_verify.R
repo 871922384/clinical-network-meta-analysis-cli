@@ -1,22 +1,49 @@
 #!/usr/bin/env Rscript
-# Independent base-R implementation of the graph-theoretical NMA core used to
-# cross-check the Python package.  Only R base (stats::svd, pnorm, qnorm) is
-# used, so the GitHub Actions R 4.6.1 job runs without installing packages.
+# Independent verification of the graph-theoretical NMA core.
 #
-# Usage: Rscript examples/r_nma_cross_check.R [input.csv] [output.json]
-# Defaults: data/network_nma_synthetic.csv -> tests/r_reference_nma.json
+# 1. A base-R implementation (no packages) recomputes the multi-arm
+#    Moore-Penrose adjustment, the Laplacian WLS estimates, tau^2, the
+#    Q decomposition and P-scores.
+# 2. If netmeta is installed, the same quantities are compared against
+#    netmeta and the script fails unless every absolute difference is
+#    <= 1e-8.
+# 3. A JSON reference file is written for the Python unit tests.
+#
+# Usage:
+#   Rscript tests/r_verify.R [input.csv] [output.json]
+# Defaults:
+#   data/network_nma_synthetic.csv -> tests/r_reference_nma.json
 
 args <- commandArgs(trailingOnly = TRUE)
 input <- if (length(args) >= 1) args[1] else "data/network_nma_synthetic.csv"
 output <- if (length(args) >= 2) args[2] else "tests/r_reference_nma.json"
 
-if (!file.exists(input)) {
-  stop("Run from the repository root; missing ", input)
-}
+if (!file.exists(input)) stop("Run from the repository root; missing ", input)
 
-dat <- read.csv(input, comment.char = "#", stringsAsFactors = FALSE)
+dat <- read.csv(input, comment.char = "#", stringsAsFactors = FALSE,
+                fileEncoding = "UTF-8-BOM")
+names(dat) <- tolower(trimws(names(dat)))
+if ("studlab" %in% names(dat)) names(dat)[names(dat) == "studlab"] <- "study"
+if ("event" %in% names(dat)) names(dat)[names(dat) == "event"] <- "events"
+if (!"study" %in% names(dat)) stop("input needs a studlab/study column")
 dat$study <- trimws(dat$study)
 
+is_contrast <- all(c("treat1", "treat2", "effect", "se") %in% names(dat)) ||
+  all(c("treat1", "treat2", "te", "sete") %in% names(dat))
+is_arm <- all(c("treat", "events", "n") %in% names(dat))
+is_wide <- all(c("treat1", "treat2", "event1", "n1", "event2", "n2") %in% names(dat))
+if (is_contrast && !"effect" %in% names(dat)) {
+  dat$effect <- dat$te
+  dat$se <- dat$sete
+}
+if (!is_contrast && !is_arm && !is_wide) {
+  stop("unsupported layout for R verification; use arm-level binary or contrast data")
+}
+if (is_wide) stop("wide binary input is verified through the long arm-level file")
+
+# ---------------------------------------------------------------------------
+# Small dense linear algebra
+# ---------------------------------------------------------------------------
 pinv <- function(A, tol = 1e-10) {
   s <- svd(A)
   dmax <- max(s$d)
@@ -59,14 +86,8 @@ multiarm_adj <- function(v, k, tol = 1e-10) {
 }
 
 # ---------------------------------------------------------------------------
-# Build study blocks
+# Study blocks (log OR, 0.5 correction for a zero cell)
 # ---------------------------------------------------------------------------
-is_contrast <- all(c("treat1", "treat2", "effect", "se") %in% names(dat))
-is_arm <- all(c("treat", "events", "n") %in% names(dat))
-if (!is_contrast && !is_arm) {
-  stop("CSV must contain study,treat1,treat2,effect,se or study,treat,events,n")
-}
-
 blocks <- list()
 for (s in sort(unique(dat$study))) {
   sub <- dat[dat$study == s, , drop = FALSE]
@@ -74,9 +95,7 @@ for (s in sort(unique(dat$study))) {
     arms <- sort(unique(c(sub$treat1, sub$treat2)))
     k <- length(arms)
     m <- k * (k - 1) / 2
-    if (nrow(sub) != m) {
-      stop("Study ", s, " must list all ", m, " pairwise comparisons")
-    }
+    if (nrow(sub) != m) stop("Study ", s, " must list all ", m, " pairwise comparisons")
     y <- numeric(m); v <- numeric(m); idx <- 1
     for (i in seq_len(k - 1)) {
       for (j in (i + 1):k) {
@@ -94,7 +113,7 @@ for (s in sort(unique(dat$study))) {
     k <- length(arms)
     ev <- setNames(sub$events, sub$treat)
     nn <- setNames(sub$n, sub$treat)
-    zero <- any(ev == 0 | ev == nn)
+    zero <- any(ev <= 0 | ev >= nn)
     if (zero) {
       a <- ev + 0.5
       N <- nn + 1
@@ -120,11 +139,8 @@ for (s in sort(unique(dat$study))) {
 treatments <- sort(unique(unlist(lapply(blocks, `[[`, "arms"))))
 K <- length(treatments)
 studies <- names(blocks)
-
-# Reference first, as in the Python CLI.
-if ("Placebo" %in% treatments) {
-  treatments <- c("Placebo", setdiff(treatments, "Placebo"))
-}
+reference <- if ("Placebo" %in% treatments) "Placebo" else treatments[1]
+treatments <- c(reference, setdiff(treatments, reference))
 
 rows <- unlist(lapply(blocks, function(b) length(b$y)))
 X <- matrix(0, nrow = sum(rows), ncol = K)
@@ -141,7 +157,6 @@ for (s in studies) {
     study_vec[i] <- s
     v_raw[i] <- b$v[r]
   }
-  # Rebuild the incidence rows in canonical pair order.
   idx <- 1
   for (p in seq_len(b$k - 1)) {
     for (q in (p + 1):b$k) {
@@ -179,8 +194,8 @@ wls <- function(v) {
 
 v_fe <- adjust_all(0)
 fe <- wls(v_fe)
-
 df_total <- sum(unlist(lapply(blocks, function(b) b$k - 1))) - (K - 1)
+
 W <- diag(fe$w)
 H <- X %*% fe$Lp %*% t(X) %*% W
 E <- outer(study_vec, study_vec, "==")
@@ -191,10 +206,12 @@ tau2 <- max(0, (fe$Q - df_total) / denom)
 v_re <- adjust_all(tau2)
 re <- wls(v_re)
 
-# ---------------------------------------------------------------------------
-# Q decomposition by treatment-set design
-# ---------------------------------------------------------------------------
-design <- vapply(blocks, function(b) paste(b$arms, collapse = "+"), "")
+# The Laplacian is singular; centre both solutions on the reference treatment
+# so the reported effects are directly comparable to netmeta.
+fe$theta <- fe$theta - fe$theta[reference]
+re$theta <- re$theta - re$theta[reference]
+
+design <- vapply(blocks, function(b) paste(sort(b$arms), collapse = "+"), "")
 Q_within <- 0
 df_within <- 0
 for (d in unique(design)) {
@@ -211,9 +228,6 @@ for (d in unique(design)) {
 Q_between <- fe$Q - Q_within
 df_between <- df_total - df_within
 
-# ---------------------------------------------------------------------------
-# P-scores
-# ---------------------------------------------------------------------------
 pscores <- function(theta, Lp) {
   out <- numeric(K)
   for (i in seq_len(K)) {
@@ -233,28 +247,8 @@ P_re <- pscores(re$theta, re$Lp)
 # ---------------------------------------------------------------------------
 # Node splitting (SIDE back-calculation)
 # ---------------------------------------------------------------------------
-direct_rows <- function(a, b) {
-  rows <- integer(0)
-  offset <- 0
-  for (s in studies) {
-    blk <- blocks[[s]]
-    idx <- 0
-    for (i in seq_len(blk$k - 1)) {
-      for (j in (i + 1):blk$k) {
-        idx <- idx + 1
-        if ((blk$arms[i] == a && blk$arms[j] == b) || (blk$arms[i] == b && blk$arms[j] == a)) {
-          rows <- c(rows, offset + idx)
-        }
-      }
-    }
-    offset <- offset + length(blk$y)
-  }
-  rows
-}
-
 pair_effects <- function(a, b) {
-  effects <- numeric(0)
-  variances <- numeric(0)
+  effects <- numeric(0); variances <- numeric(0)
   for (s in studies) {
     blk <- blocks[[s]]
     idx <- 0
@@ -292,12 +286,11 @@ node_rows <- function(theta, Lp, model) {
   for (a in treatments) {
     for (b in treatments) {
       if (a >= b) next
-      rows <- direct_rows(a, b)
-      if (length(rows) == 0) next
+      d <- pair_effects(a, b)
+      if (length(d$effect) == 0) next
       tau_d <- if (model == "re") direct_tau(a, b) else 0
       de <- direct_est(a, b, tau_d)
-      ia <- match(a, treatments)
-      ib <- match(b, treatments)
+      ia <- match(a, treatments); ib <- match(b, treatments)
       se_net <- sqrt(Lp[ia, ia] + Lp[ib, ib] - 2 * Lp[ia, ib])
       prop <- se_net^2 / de[2]^2
       if (!is.finite(prop) || prop <= 1e-10 || prop >= 1 - 1e-10) next
@@ -308,7 +301,7 @@ node_rows <- function(theta, Lp, model) {
       se_diff <- sqrt(de[2]^2 + se_ind^2)
       z <- diff / se_diff
       out[[length(out) + 1]] <- list(
-        treat1 = a, treat2 = b, studies = length(rows),
+        treat1 = a, treat2 = b, studies = length(d$effect),
         direct = de[1], se_direct = de[2],
         indirect = indirect, se_indirect = se_ind,
         diff = diff, se_diff = se_diff,
@@ -318,9 +311,40 @@ node_rows <- function(theta, Lp, model) {
   }
   out
 }
-
 ns_fe <- node_rows(fe$theta, fe$Lp, "fe")
 ns_re <- node_rows(re$theta, re$Lp, "re")
+
+# ---------------------------------------------------------------------------
+# netmeta comparison (optional, only for arm-level binary data)
+# ---------------------------------------------------------------------------
+netmeta_version <- NULL
+max_diff <- NA_real_
+if (!is_contrast && requireNamespace("netmeta", quietly = TRUE)) {
+  suppressMessages(library(netmeta))
+  netmeta_version <- as.character(packageVersion("netmeta"))
+  pw <- pairwise(treat = treat, event = events, n = n, studlab = study,
+                 data = dat, sm = "OR")
+  m <- netmeta(TE, seTE, treat1, treat2, studlab, data = pw, sm = "OR",
+               common = FALSE, random = TRUE, reference = reference)
+  nr <- netrank(m, small.values = "good")
+  diffs <- c(
+    tau2 = abs(m$tau^2 - tau2),
+    Q = abs(m$Q - fe$Q),
+    Q_within = abs(m$Q.heterogeneity - Q_within),
+    Q_between = abs(m$Q.inconsistency - Q_between),
+    theta_re = max(abs(m$TE.random[treatments, reference] - re$theta[treatments])),
+    theta_fe = max(abs(m$TE.fixed[treatments, reference] - fe$theta[treatments])),
+    pscore_re = max(abs(nr$Pscore.random[treatments] - P_re[treatments])),
+    pscore_fe = max(abs(nr$Pscore.fixed[treatments] - P_fe[treatments]))
+  )
+  max_diff <- max(diffs)
+  cat("netmeta ", netmeta_version, " maximum absolute difference: ",
+      sprintf("%.3e", max_diff), "\n", sep = "")
+  if (max_diff > 1e-8) {
+    print(diffs)
+    stop("netmeta cross-check exceeded 1e-8")
+  }
+}
 
 # ---------------------------------------------------------------------------
 # Minimal JSON writer (base R only)
@@ -349,9 +373,7 @@ to_json <- function(x, indent = 0) {
     }
     return(paste0("{\n", paste(vals, collapse = ",\n"), "\n", pad, "}"))
   }
-  if (!is.null(names(x)) && length(x) > 1) {
-    return(to_json(as.list(x), indent))
-  }
+  if (!is.null(names(x)) && length(x) > 1) return(to_json(as.list(x), indent))
   if (length(x) > 1) {
     vals <- vapply(x, to_json, "", indent)
     return(paste0("[", paste(vals, collapse = ", "), "]"))
@@ -374,8 +396,10 @@ se_matrix <- function(Lp) {
 }
 
 payload <- list(
-  schema = "nma-calc/r-reference/v1",
+  schema = "clinical-nma/r-reference/v1",
   r_version = R.version.string,
+  netmeta_version = netmeta_version,
+  netmeta_max_abs_diff = max_diff,
   input = basename(input),
   synthetic_demo_only = TRUE,
   treatments = treatments,
@@ -400,7 +424,7 @@ payload <- list(
 dir.create(dirname(output), showWarnings = FALSE, recursive = TRUE)
 writeLines(to_json(payload), output, useBytes = TRUE)
 
-cat("R ", as.character(getRversion()), " cross-check complete\n", sep = "")
+cat("R ", as.character(getRversion()), " verification complete\n", sep = "")
 cat(sprintf("tau2 = %.12f   Q = %.12f   Q_within = %.12f   Q_between = %.12f\n",
             tau2, fe$Q, Q_within, Q_between))
 cat(sprintf("P-scores (random): %s\n",

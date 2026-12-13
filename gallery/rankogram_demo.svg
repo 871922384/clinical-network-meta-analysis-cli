@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400" viewBox="0 0 900 400" role="img">
+<rect x="0" y="0" width="900" height="400" fill="#ffffff"/>
+<text x="36.0" y="46" font-family="Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#14213d">Rankogram / P-score bar chart (synthetic demo)</text>
+<text x="36.0" y="70" font-family="Helvetica, Arial, sans-serif" font-size="12.5" fill="#4a5568">Random-effects P-scores (Rücker and Schwarzer 2015); small values are favourable</text>
+<text x="300.0" y="102.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#4a5568">P-score</text>
+<line x1="300.00" y1="110.00" x2="300.00" y2="330.00" stroke="#e5e9f0" stroke-width="1"/>
+<text x="300.00" y="350.00" font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#6b7280" text-anchor="middle">0.00</text>
+<line x1="395.00" y1="110.00" x2="395.00" y2="330.00" stroke="#e5e9f0" stroke-width="1"/>
+<text x="395.00" y="350.00" font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#6b7280" text-anchor="middle">0.25</text>
+<line x1="490.00" y1="110.00" x2="490.00" y2="330.00" stroke="#e5e9f0" stroke-width="1"/>
+<text x="490.00" y="350.00" font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#6b7280" text-anchor="middle">0.50</text>
+<line x1="585.00" y1="110.00" x2="585.00" y2="330.00" stroke="#e5e9f0" stroke-width="1"/>
+<text x="585.00" y="350.00" font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#6b7280" text-anchor="middle">0.75</text>
+<line x1="680.00" y1="110.00" x2="680.00" y2="330.00" stroke="#e5e9f0" stroke-width="1"/>
+<text x="680.00" y="350.00" font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#6b7280" text-anchor="middle">1.00</text>
+<text x="36.0" y="125.00" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#6b7280">#1</text>
+<text x="78.0" y="125.00" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#14213d">Drug_D</text>
+<rect x="300.0" y="109.00" width="380.00" height="22" rx="4" fill="#f1f3f7"/>
+<rect x="300.0" y="109.00" width="359.65" height="22" rx="4" fill="#e9c46a"/>
+<text x="694.00" y="125.00" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#33415c">0.9464</text>
+<text x="36.0" y="167.00" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#6b7280">#2</text>
+<text x="78.0" y="167.00" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#14213d">Drug_C</text>
+<rect x="300.0" y="151.00" width="380.00" height="22" rx="4" fill="#f1f3f7"/>
+<rect x="300.0" y="151.00" width="265.30" height="22" rx="4" fill="#e9c46a"/>
+<text x="694.00" y="167.00" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#33415c">0.6982</text>
+<text x="36.0" y="209.00" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#6b7280">#3</text>
+<text x="78.0" y="209.00" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#14213d">Drug_A</text>
+<rect x="300.0" y="193.00" width="380.00" height="22" rx="4" fill="#f1f3f7"/>
+<rect x="300.0" y="193.00" width="181.78" height="22" rx="4" fill="#e9c46a"/>
+<text x="694.00" y="209.00" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#33415c">0.4784</text>
+<text x="36.0" y="251.00" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#6b7280">#4</text>
+<text x="78.0" y="251.00" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#14213d">Drug_B</text>
+<rect x="300.0" y="235.00" width="380.00" height="22" rx="4" fill="#f1f3f7"/>
+<rect x="300.0" y="235.00" width="142.68" height="22" rx="4" fill="#e9c46a"/>
+<text x="694.00" y="251.00" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#33415c">0.3755</text>
+<text x="36.0" y="293.00" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#6b7280">#5</text>
+<text x="78.0" y="293.00" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#14213d">Placebo</text>
+<rect x="300.0" y="277.00" width="380.00" height="22" rx="4" fill="#f1f3f7"/>
+<rect x="300.0" y="277.00" width="0.58" height="22" rx="4" fill="#2a6f97"/>
+<text x="694.00" y="293.00" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#33415c">0.0015</text>
+<text x="36.0" y="378.00" font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a94a6">Synthetic teaching data only — P-scores rank treatments, they do not prove superiority.</text>
+</svg>

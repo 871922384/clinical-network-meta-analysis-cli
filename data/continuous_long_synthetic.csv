@@ -1,0 +1,20 @@
+# synthetic_demo_only: 100% fabricated teaching data, no real patients
+# Same continuous network in long arm-level form.
+studlab,treat,mean,sd,n
+C01,Placebo,50.0,10.0,60
+C01,Drug_A,46.0,10.0,62
+C02,Placebo,52.0,9.0,55
+C02,Drug_A,47.0,10.0,58
+C03,Placebo,49.0,11.0,70
+C03,Drug_B,45.0,10.0,72
+C04,Placebo,51.0,8.0,65
+C04,Drug_B,48.0,9.0,60
+C05,Drug_A,44.0,9.0,50
+C05,Drug_B,43.0,10.0,52
+C06,Drug_A,46.0,10.0,48
+C06,Drug_C,40.0,9.0,50
+C07,Drug_B,47.0,9.0,55
+C07,Drug_C,42.0,10.0,53
+C08,Placebo,50.0,10.0,80
+C08,Drug_A,45.0,9.0,82
+C08,Drug_C,41.0,10.0,78

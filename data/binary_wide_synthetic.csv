@@ -1,0 +1,17 @@
+# synthetic_demo_only: 100% fabricated teaching data, no real patients
+# Wide binary arm-level network: same 12 studies as network_nma_synthetic.csv,
+# but the three-arm study S12 supplies only its two basic comparisons.
+studlab,treat1,treat2,event1,n1,event2,n2
+S01,Placebo,Drug_A,40,200,30,210
+S02,Placebo,Drug_A,55,180,20,190
+S03,Placebo,Drug_B,62,220,41,215
+S04,Placebo,Drug_B,35,150,30,160
+S05,Placebo,Drug_C,48,240,30,230
+S06,Placebo,Drug_D,25,120,14,125
+S07,Drug_A,Drug_B,33,170,24,165
+S08,Drug_A,Drug_B,45,200,45,195
+S09,Drug_A,Drug_C,28,160,19,155
+S10,Drug_B,Drug_C,27,180,18,175
+S11,Drug_B,Drug_D,26,140,12,145
+S12,Placebo,Drug_A,50,210,36,205
+S12,Placebo,Drug_C,50,210,33,200

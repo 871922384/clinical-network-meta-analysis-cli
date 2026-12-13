@@ -4,20 +4,21 @@ title: "clinical-network-meta-analysis-cli: zero-dependency frequentist graph-th
 type: software
 authors:
   - name: "Rex"
-version: 1.0.0
-date-released: "2026-12-12"
+version: "1.0.0"
+date-released: "2026-12-13"
 license: MIT
 repository-code: "https://github.com/871922384/clinical-network-meta-analysis-cli"
 url: "https://github.com/871922384/clinical-network-meta-analysis-cli"
 abstract: >-
-  Zero-dependency Python library and nma-calc CLI implementing the frequentist
-  graph-theoretical network meta-analysis of Rücker (2012): exact multi-arm
-  trial down-weighting with a Moore-Penrose pseudoinverse, common- and
-  random-effects all-pairs estimation on the graph Laplacian, league tables,
-  P-score ranking, Q decomposition into within- and between-design components,
-  back-calculation node-splitting, and byte-deterministic SVG network geometry
-  and forest plots. Core estimates, tau-squared, Q and P-scores are cross-checked
-  against R 4.6.1 netmeta 3.9.0 and an independent base-R implementation.
+  Zero-dependency Python library and clinical-nma CLI implementing the
+  frequentist graph-theoretical network meta-analysis of Rücker (2012):
+  exact multi-arm trial down-weighting with a Moore-Penrose pseudoinverse,
+  common- and random-effects all-pairs estimation on the graph Laplacian,
+  league tables, P-score ranking, Q decomposition into within- and
+  between-design components, back-calculation node-splitting, deterministic
+  SVG network geometry, forest and rankogram figures, and a methods-paragraph
+  generator. Core estimates, tau-squared, Q and P-scores are cross-checked
+  against R 4.6.1 netmeta 3.9.0 to 1e-8.
 keywords:
   - network meta-analysis
   - indirect treatment comparison
@@ -30,3 +31,28 @@ keywords:
   - biostatistics
   - systematic review
   - reproducibility
+references:
+  - type: article
+    title: "Network meta-analysis, electrical networks and graph theory"
+    authors:
+      - family-names: "Rücker"
+        given-names: "Gerta"
+    year: 2012
+    journal: "Research Synthesis Methods"
+    volume: 3
+    issue: 4
+    start: 312
+    end: 324
+    doi: "10.1002/jrsm.1058"
+  - type: article
+    title: "Ranking treatments in frequentist network meta-analysis works without resampling methods"
+    authors:
+      - family-names: "Rücker"
+        given-names: "Gerta"
+      - family-names: "Schwarzer"
+        given-names: "Guido"
+    year: 2015
+    journal: "BMC Medical Research Methodology"
+    volume: 15
+    start: 58
+    doi: "10.1186/s12874-015-0060-8"

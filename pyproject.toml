@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "clinical-network-meta-analysis-cli"
 version = "1.0.0"
-description = "Zero-dependency frequentist graph-theoretical network meta-analysis: multi-arm adjustment, league table, P-score, Q decomposition, node-splitting, SVG network geometry and forest plots"
+description = "Zero-dependency frequentist graph-theoretical network meta-analysis: multi-arm adjustment, league table, P-score, Q decomposition, node-splitting, deterministic SVG figures"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -18,8 +18,10 @@ keywords = [
     "P-score",
     "league table",
     "node splitting",
+    "inconsistency",
     "systematic review",
     "biostatistics",
+    "reproducibility",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -29,6 +31,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Medical Science Apps.",
+    "Typing :: Typed",
 ]
 dependencies = []
 
@@ -36,10 +39,9 @@ dependencies = []
 dev = ["build>=1.0"]
 
 [project.scripts]
-nma-calc = "nma_calc.cli:main"
+clinical-nma = "clinical_nma.cli:main"
 
 [project.urls]
-Homepage = "https://global.jikeyan.cn/en/"
 Repository = "https://github.com/871922384/clinical-network-meta-analysis-cli"
 Issues = "https://github.com/871922384/clinical-network-meta-analysis-cli/issues"
 
@@ -50,4 +52,4 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-nma_calc = ["py.typed"]
+clinical_nma = ["py.typed"]
